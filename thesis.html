@@ -1,0 +1,627 @@
+import { useState, useRef, useCallback, useMemo } from "react";
+import * as XLSX from "xlsx";
+import Papa from "papaparse";
+import mammoth from "mammoth";
+import {
+  LineChart, Line, BarChart, Bar, ScatterChart, Scatter,
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
+} from "recharts";
+
+const COLORS = ["#4f8a5b", "#c0392b", "#2471a3", "#d4ac0d", "#8e44ad", "#16a085"];
+
+const css = `
+  @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@400;500&family=Nunito:wght@400;600;700&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f5f2ec; --surface: #fffef9; --border: #d6cebd; --text: #1e1c18;
+    --muted: #7a7060; --accent: #3a6b44; --accent2: #c0392b; --accent3: #2471a3;
+    --radius: 10px; --shadow: 0 2px 12px rgba(0,0,0,0.08);
+  }
+  body { background: var(--bg); color: var(--text); font-family: 'Nunito', sans-serif; min-height: 100vh; }
+  .app { max-width: 1280px; margin: 0 auto; padding: 32px 20px 60px; }
+  .header { margin-bottom: 32px; }
+  .header h1 { font-family: 'DM Serif Display', serif; font-size: clamp(1.8rem,4vw,2.8rem); color: var(--accent); line-height: 1.1; margin-bottom: 6px; }
+  .header h1 em { font-style: italic; color: var(--text); }
+  .header p { color: var(--muted); font-size: 0.95rem; }
+  .dropzone { border: 2px dashed var(--border); border-radius: var(--radius); padding: 32px 24px; text-align: center; cursor: pointer; transition: all 0.2s; background: var(--surface); position: relative; }
+  .dropzone:hover, .dropzone.active { border-color: var(--accent); background: #eef5f0; }
+  .dropzone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .dropzone-icon { font-size: 2rem; margin-bottom: 8px; }
+  .dropzone h3 { font-family: 'DM Serif Display', serif; font-size: 1.15rem; margin-bottom: 3px; }
+  .dropzone p { color: var(--muted); font-size: 0.85rem; }
+  .file-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .file-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 4px 12px; font-size: 0.82rem; font-family: 'DM Mono', monospace; display: flex; align-items: center; gap: 6px; }
+  .file-chip button { background: none; border: none; cursor: pointer; color: var(--muted); font-size: 1rem; line-height: 1; }
+  .file-chip button:hover { color: var(--accent2); }
+  .ds-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+  .ds-tab { padding: 6px 16px; border-radius: 20px; border: 1.5px solid var(--border); background: var(--surface); cursor: pointer; font-size: 0.85rem; font-weight: 600; color: var(--muted); transition: all 0.15s; }
+  .ds-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow); margin-bottom: 24px; }
+  .card-title { font-family: 'DM Serif Display', serif; font-size: 1.15rem; margin-bottom: 16px; color: var(--accent); display: flex; align-items: center; gap: 8px; }
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px,1fr)); gap: 12px; }
+  .stat-box { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .stat-label { font-size: 0.73rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 3px; }
+  .stat-value { font-family: 'DM Mono', monospace; font-size: 1.2rem; font-weight: 500; }
+  .stat-col { font-size: 0.76rem; color: var(--muted); margin-top: 2px; font-family: 'DM Mono', monospace; }
+  .table-wrap { overflow-x: auto; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+  .data-table th { background: var(--bg); border-bottom: 2px solid var(--border); padding: 8px 12px; text-align: left; font-size: 0.76rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+  .data-table td { padding: 7px 12px; border-bottom: 1px solid var(--border); font-family: 'DM Mono', monospace; font-size: 0.81rem; }
+  .data-table tr:last-child td { border-bottom: none; }
+  .data-table tr:hover td { background: #f0ede7; }
+  .data-table td.has-img { cursor: pointer; }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
+  .search-input { flex: 1; min-width: 180px; padding: 8px 14px; border: 1.5px solid var(--border); border-radius: 8px; font-size: 0.88rem; background: var(--bg); font-family: inherit; }
+  .search-input:focus { outline: none; border-color: var(--accent); }
+  select { padding: 8px 12px; border: 1.5px solid var(--border); border-radius: 8px; font-size: 0.88rem; background: var(--bg); font-family: inherit; cursor: pointer; }
+  select:focus { outline: none; border-color: var(--accent); }
+  .btn { padding: 8px 16px; border-radius: 8px; border: 1.5px solid var(--border); background: var(--surface); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: all 0.15s; font-family: inherit; }
+  .btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { background: #2d5436; }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+  .chart-controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
+  .section-nav { display: flex; border-bottom: 2px solid var(--border); margin-bottom: 24px; gap: 0; flex-wrap: wrap; }
+  .section-tab { padding: 10px 18px; border: none; background: none; font-family: inherit; font-size: 0.88rem; font-weight: 700; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -2px; transition: all 0.15s; }
+  .section-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .section-tab:hover { color: var(--text); }
+  .chart-type-btns { display: flex; gap: 6px; }
+  .ct-btn { padding: 5px 12px; border-radius: 6px; border: 1.5px solid var(--border); background: var(--surface); font-size: 0.8rem; cursor: pointer; font-family: inherit; }
+  .ct-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .notes-area { width: 100%; min-height: 120px; padding: 12px; border: 1.5px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 0.88rem; resize: vertical; background: var(--bg); color: var(--text); }
+  .notes-area:focus { outline: none; border-color: var(--accent); }
+  .empty { text-align: center; padding: 50px 20px; color: var(--muted); }
+  .empty-icon { font-size: 2.6rem; margin-bottom: 10px; }
+  .section-divider { border: none; border-top: 1px solid var(--border); margin: 8px 0 20px; }
+  .pagination { display: flex; gap: 6px; justify-content: flex-end; margin-top: 14px; align-items: center; }
+  .page-info { font-size: 0.82rem; color: var(--muted); margin: 0 6px; font-family: 'DM Mono', monospace; }
+
+  /* ── Zdjęcia ── */
+  .img-assign-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row-selector { min-width: 160px; }
+  .thumb { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; vertical-align: middle; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
+  .gallery-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .gallery-img { width: 100%; height: 140px; object-fit: cover; display: block; cursor: pointer; }
+  .gallery-info { padding: 8px 10px; }
+  .gallery-label { font-size: 0.78rem; color: var(--muted); font-family: 'DM Mono', monospace; }
+  .gallery-sample { font-size: 0.88rem; font-weight: 700; }
+  .gallery-del { background: none; border: none; cursor: pointer; color: var(--muted); float: right; font-size: 1rem; }
+  .gallery-del:hover { color: var(--accent2); }
+  .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 999; display: flex; align-items: center; justify-content: center; }
+  .lightbox img { max-width: 92vw; max-height: 88vh; border-radius: 6px; box-shadow: 0 8px 40px rgba(0,0,0,0.5); }
+  .lightbox-close { position: absolute; top: 20px; right: 28px; color: #fff; font-size: 2rem; cursor: pointer; background: none; border: none; }
+  .lightbox-caption { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 0.9rem; font-family: 'DM Mono', monospace; background: rgba(0,0,0,0.5); padding: 4px 14px; border-radius: 20px; }
+
+  /* ── DOCX ── */
+  .docx-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .docx-chip { padding: 6px 14px; border-radius: 20px; border: 1.5px solid var(--border); background: var(--surface); font-size: 0.83rem; font-family: 'DM Mono', monospace; cursor: pointer; transition: all .15s; display: flex; align-items: center; gap: 6px; }
+  .docx-chip.active { border-color: var(--accent3); color: var(--accent3); background: #e8f2fa; }
+  .docx-chip button { background: none; border: none; cursor: pointer; color: var(--muted); }
+  .docx-chip button:hover { color: var(--accent2); }
+  .docx-content { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px; max-height: 520px; overflow-y: auto; font-size: 0.9rem; line-height: 1.7; }
+  .docx-content h1,.docx-content h2,.docx-content h3 { font-family: 'DM Serif Display', serif; color: var(--accent); margin: 16px 0 6px; }
+  .docx-content p { margin-bottom: 8px; }
+  .docx-content table { border-collapse: collapse; margin: 10px 0; font-size: 0.85rem; }
+  .docx-content td, .docx-content th { border: 1px solid var(--border); padding: 5px 10px; }
+  .loading-bar { text-align: center; padding: 30px; color: var(--muted); font-style: italic; }
+
+  /* upload zone small */
+  .mini-drop { border: 1.5px dashed var(--border); border-radius: 8px; padding: 14px 18px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); transition: all .15s; position: relative; }
+  .mini-drop:hover { border-color: var(--accent); color: var(--accent); }
+  .mini-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+`;
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+function parseDataFile(file) {
+  return new Promise((resolve, reject) => {
+    const name = file.name.toLowerCase();
+    if (name.endsWith(".csv")) {
+      Papa.parse(file, {
+        header: true, skipEmptyLines: true,
+        complete: r => resolve({ name: file.name, rows: r.data, columns: r.meta.fields || [] }),
+        error: reject,
+      });
+    } else if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
+      const reader = new FileReader();
+      reader.onload = e => {
+        const wb = XLSX.read(e.target.result, { type: "array" });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const raw = XLSX.utils.sheet_to_json(ws, { defval: "" });
+        const cols = raw.length ? Object.keys(raw[0]) : [];
+        resolve({ name: file.name, rows: raw, columns: cols });
+      };
+      reader.onerror = reject;
+      reader.readAsArrayBuffer(file);
+    } else reject(new Error("Nieobsługiwany format: " + file.name));
+  });
+}
+
+function readDocx(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = async e => {
+      try {
+        const result = await mammoth.convertToHtml({ arrayBuffer: e.target.result });
+        resolve({ name: file.name, html: result.value });
+      } catch(err) { reject(err); }
+    };
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function imgToUrl(file) {
+  return new Promise(res => {
+    const r = new FileReader();
+    r.onload = e => res(e.target.result);
+    r.readAsDataURL(file);
+  });
+}
+
+function computeStats(rows, columns) {
+  return columns.map(col => {
+    const vals = rows.map(r => parseFloat(r[col])).filter(v => !isNaN(v));
+    if (!vals.length) return null;
+    vals.sort((a, b) => a - b);
+    const n = vals.length;
+    const mean = vals.reduce((s, v) => s + v, 0) / n;
+    const median = n % 2 === 0 ? (vals[n/2-1] + vals[n/2]) / 2 : vals[Math.floor(n/2)];
+    const sd = Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / n);
+    return { col, n, mean, median, sd, min: vals[0], max: vals[n-1] };
+  }).filter(Boolean);
+}
+
+function fmt(v) {
+  if (v === undefined || v === null || isNaN(v)) return "–";
+  return Number.isInteger(v) ? String(v) : v.toPrecision(4);
+}
+
+const PAGE_SIZE = 20;
+
+// ── App ───────────────────────────────────────────────────────────────────────
+export default function App() {
+  // data
+  const [datasets, setDatasets] = useState([]);
+  const [activeDs, setActiveDs] = useState(0);
+  // ui
+  const [dragging, setDragging] = useState(false);
+  const [section, setSection] = useState("table");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  // chart
+  const [chartType, setChartType] = useState("line");
+  const [xCol, setXCol] = useState("");
+  const [yCols, setYCols] = useState([]);
+  // notes
+  const [notes, setNotes] = useState("");
+  // images: { rowId, url, fileName }[]  rowId = `dsName:rowIndex`
+  const [images, setImages] = useState([]);
+  const [assignRow, setAssignRow] = useState("");
+  const [lightbox, setLightbox] = useState(null); // {url, label}
+  // docx
+  const [docxFiles, setDocxFiles] = useState([]); // {name, html}
+  const [activeDocx, setActiveDocx] = useState(null);
+  const [docxLoading, setDocxLoading] = useState(false);
+
+  const dataFileRef = useRef();
+  const imgFileRef = useRef();
+  const docxFileRef = useRef();
+
+  const ds = datasets[activeDs] || null;
+  const rows = ds?.rows || [];
+  const cols = ds?.columns || [];
+
+  const filtered = useMemo(() => {
+    if (!search.trim()) return rows;
+    const s = search.toLowerCase();
+    return rows.filter(r => Object.values(r).some(v => String(v).toLowerCase().includes(s)));
+  }, [rows, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const stats = useMemo(() => computeStats(rows, cols), [rows, cols]);
+  const numCols = cols.filter(c => stats.some(s => s.col === c));
+
+  const chartData = useMemo(() => {
+    if (!xCol || !yCols.length) return [];
+    return rows.map(r => {
+      const o = { x: r[xCol] };
+      yCols.forEach(c => { o[c] = parseFloat(r[c]); });
+      return o;
+    });
+  }, [rows, xCol, yCols]);
+
+  // ── file loading ─────────────────────────────────────────────────────────
+  const loadDataFiles = useCallback(async files => {
+    for (const f of files) {
+      try {
+        const parsed = await parseDataFile(f);
+        setDatasets(prev => {
+          const idx = prev.findIndex(d => d.name === parsed.name);
+          if (idx >= 0) { const n = [...prev]; n[idx] = parsed; return n; }
+          return [...prev, parsed];
+        });
+      } catch (e) { alert("Błąd: " + f.name + "\n" + e.message); }
+    }
+  }, []);
+
+  const loadImages = useCallback(async files => {
+    for (const f of files) {
+      if (!f.type.startsWith("image/")) continue;
+      const url = await imgToUrl(f);
+      setImages(prev => [...prev, { rowId: assignRow || "", url, fileName: f.name }]);
+    }
+  }, [assignRow]);
+
+  const loadDocx = useCallback(async files => {
+    setDocxLoading(true);
+    for (const f of files) {
+      try {
+        const parsed = await readDocx(f);
+        setDocxFiles(prev => {
+          const idx = prev.findIndex(d => d.name === parsed.name);
+          if (idx >= 0) { const n = [...prev]; n[idx] = parsed; return n; }
+          return [...prev, parsed];
+        });
+        setActiveDocx(f.name);
+      } catch(e) { alert("Błąd odczytu .docx: " + f.name + "\n" + e.message); }
+    }
+    setDocxLoading(false);
+  }, []);
+
+  const removeDs = i => { setDatasets(prev => prev.filter((_, j) => j !== i)); setActiveDs(0); };
+
+  const setDsActive = i => {
+    setActiveDs(i); setXCol(""); setYCols([]); setPage(1); setSearch(""); setAssignRow("");
+  };
+
+  const imagesForDs = useMemo(() => {
+    if (!ds) return [];
+    return images.filter(img => img.rowId.startsWith(ds.name + ":"));
+  }, [images, ds]);
+
+  const rowLabel = (rowIdx) => {
+    if (!ds || !rows[rowIdx]) return `Wiersz ${rowIdx}`;
+    const firstCol = cols[0];
+    return firstCol ? `${rows[rowIdx][firstCol]} (#${rowIdx + 1})` : `Wiersz ${rowIdx + 1}`;
+  };
+
+  const imgForRow = (rowIdx) => {
+    const id = ds ? ds.name + ":" + rowIdx : null;
+    return images.find(img => img.rowId === id) || null;
+  };
+
+  // global row options for selector
+  const rowOptions = rows.map((_, i) => ({ value: ds.name + ":" + i, label: rowLabel(i) }));
+
+  const handleDrop = e => {
+    e.preventDefault(); setDragging(false);
+    loadDataFiles([...e.dataTransfer.files].filter(f => !f.name.endsWith(".docx")));
+  };
+
+  const toggleYCol = c => setYCols(prev => prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]);
+
+  const exportCSV = () => {
+    if (!ds) return;
+    const blob = new Blob([Papa.unparse(rows)], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = ds.name.replace(/\.[^.]+$/, "") + "_export.csv"; a.click();
+  };
+
+  const activeDocxContent = docxFiles.find(d => d.name === activeDocx);
+
+  return (
+    <>
+      <style>{css}</style>
+      <div className="app">
+
+        {/* Header */}
+        <div className="header">
+          <h1>Wyniki <em>badań</em></h1>
+          <p>Wgraj dane (CSV/Excel), zdjęcia i protokoły (.docx) — wszystko w jednym miejscu.</p>
+        </div>
+
+        {/* Drop zone — dane */}
+        <div className="card">
+          <div
+            className={`dropzone ${dragging ? "active" : ""}`}
+            onDragOver={e => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => dataFileRef.current.click()}
+          >
+            <input ref={dataFileRef} type="file" multiple accept=".csv,.xlsx,.xls"
+              onChange={e => loadDataFiles([...e.target.files])} />
+            <div className="dropzone-icon">📂</div>
+            <h3>Wgraj pliki danych</h3>
+            <p>CSV, Excel (.xlsx/.xls) · przeciągnij lub kliknij</p>
+          </div>
+          {datasets.length > 0 && (
+            <div className="file-list">
+              {datasets.map((d, i) => (
+                <div className="file-chip" key={d.name}>
+                  📄 {d.name}
+                  <button onClick={() => removeDs(i)}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {datasets.length === 0 && (
+          <div className="empty">
+            <div className="empty-icon">🌿</div>
+            <p>Brak danych — wgraj plik CSV lub Excel, żeby zacząć.</p>
+          </div>
+        )}
+
+        {datasets.length > 0 && (
+          <>
+            {/* Dataset tabs */}
+            <div className="ds-tabs">
+              {datasets.map((d, i) => (
+                <button key={d.name} className={`ds-tab ${i === activeDs ? "active" : ""}`}
+                  onClick={() => setDsActive(i)}>{d.name}</button>
+              ))}
+            </div>
+
+            {/* Section nav */}
+            <div className="section-nav">
+              {[["table","📋 Tabela"],["stats","📊 Statystyki"],["chart","📈 Wykres"],
+                ["photos","🔬 Zdjęcia"],["docs","📄 Protokoły"],["notes","📝 Notatki"]].map(([k,l]) => (
+                <button key={k} className={`section-tab ${section===k?"active":""}`}
+                  onClick={() => setSection(k)}>{l}</button>
+              ))}
+            </div>
+
+            {/* ── TABELA ── */}
+            {section === "table" && (
+              <div className="card">
+                <div className="card-title">
+                  📋 {ds?.name}
+                  <span style={{fontSize:"0.8rem",color:"var(--muted)",fontFamily:"DM Mono"}}>({filtered.length} wierszy)</span>
+                </div>
+                <div className="controls">
+                  <input className="search-input" placeholder="Szukaj w danych..." value={search}
+                    onChange={e => { setSearch(e.target.value); setPage(1); }} />
+                  <button className="btn" onClick={exportCSV}>⬇ Eksport CSV</button>
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th style={{width:36}}>🔬</th>
+                        {cols.map(c => <th key={c}>{c}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pageRows.map((r, pi) => {
+                        const realIdx = (page - 1) * PAGE_SIZE + pi;
+                        const img = imgForRow(realIdx);
+                        return (
+                          <tr key={pi}>
+                            <td className="has-img" title={img ? "Pokaż zdjęcie" : "Brak zdjęcia"}
+                              onClick={() => img && setLightbox({ url: img.url, label: rowLabel(realIdx) })}>
+                              {img
+                                ? <img src={img.url} className="thumb" alt="próbka" />
+                                : <span style={{color:"var(--muted)",fontSize:"1.1rem"}}>·</span>}
+                            </td>
+                            {cols.map(c => <td key={c}>{String(r[c] ?? "")}</td>)}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="pagination">
+                  <span className="page-info">{page} / {totalPages}</span>
+                  <button className="btn" disabled={page===1} onClick={() => setPage(p=>p-1)}>‹ Poprz.</button>
+                  <button className="btn" disabled={page===totalPages} onClick={() => setPage(p=>p+1)}>Nast. ›</button>
+                </div>
+              </div>
+            )}
+
+            {/* ── STATYSTYKI ── */}
+            {section === "stats" && (
+              <div className="card">
+                <div className="card-title">📊 Statystyki opisowe</div>
+                {stats.length === 0
+                  ? <p style={{color:"var(--muted)"}}>Brak kolumn numerycznych.</p>
+                  : (<>
+                    <div className="stats-grid">
+                      {stats.map(s => (
+                        <div className="stat-box" key={s.col}>
+                          <div className="stat-col">{s.col}</div>
+                          <div className="stat-value">{fmt(s.mean)}</div>
+                          <div className="stat-label">średnia · n={s.n}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <hr className="section-divider" />
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead><tr><th>Kolumna</th><th>n</th><th>Średnia</th><th>Mediana</th><th>SD</th><th>Min</th><th>Max</th></tr></thead>
+                        <tbody>
+                          {stats.map(s => (
+                            <tr key={s.col}>
+                              <td>{s.col}</td><td>{s.n}</td><td>{fmt(s.mean)}</td>
+                              <td>{fmt(s.median)}</td><td>{fmt(s.sd)}</td>
+                              <td>{fmt(s.min)}</td><td>{fmt(s.max)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>)}
+              </div>
+            )}
+
+            {/* ── WYKRES ── */}
+            {section === "chart" && (
+              <div className="card">
+                <div className="card-title">📈 Wizualizacja</div>
+                <div className="chart-controls">
+                  <div className="chart-type-btns">
+                    {[["line","Liniowy"],["bar","Słupkowy"],["scatter","Punktowy"]].map(([t,l]) => (
+                      <button key={t} className={`ct-btn ${chartType===t?"active":""}`} onClick={() => setChartType(t)}>{l}</button>
+                    ))}
+                  </div>
+                  <select value={xCol} onChange={e => setXCol(e.target.value)}>
+                    <option value="">Oś X…</option>
+                    {cols.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <div style={{display:"flex",gap:"6px",flexWrap:"wrap"}}>
+                    {numCols.map(c => (
+                      <button key={c} className={`ct-btn ${yCols.includes(c)?"active":""}`}
+                        onClick={() => toggleYCol(c)}>{c}</button>
+                    ))}
+                  </div>
+                </div>
+                {(!xCol || !yCols.length)
+                  ? <div className="empty" style={{padding:"36px"}}><div className="empty-icon">👆</div><p>Wybierz oś X i kolumny Y.</p></div>
+                  : (
+                    <ResponsiveContainer width="100%" height={360}>
+                      {chartType === "scatter"
+                        ? <ScatterChart>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e0dbd1"/>
+                            <XAxis dataKey="x" name={xCol}/>
+                            <YAxis/><Tooltip cursor={{strokeDasharray:"3 3"}}/><Legend/>
+                            {yCols.map((c,i) => (
+                              <Scatter key={c} name={c}
+                                data={chartData.map(d=>({x:isNaN(+d.x)?d.x:+d.x,y:d[c]}))}
+                                fill={COLORS[i%COLORS.length]}/>
+                            ))}
+                          </ScatterChart>
+                        : chartType === "bar"
+                          ? <BarChart data={chartData}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e0dbd1"/>
+                              <XAxis dataKey="x"/><YAxis/><Tooltip/><Legend/>
+                              {yCols.map((c,i) => <Bar key={c} dataKey={c} fill={COLORS[i%COLORS.length]} radius={[3,3,0,0]}/>)}
+                            </BarChart>
+                          : <LineChart data={chartData}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e0dbd1"/>
+                              <XAxis dataKey="x"/><YAxis/><Tooltip/><Legend/>
+                              {yCols.map((c,i) => <Line key={c} type="monotone" dataKey={c} stroke={COLORS[i%COLORS.length]} strokeWidth={2} dot={false}/>)}
+                            </LineChart>
+                      }
+                    </ResponsiveContainer>
+                  )}
+              </div>
+            )}
+
+            {/* ── ZDJĘCIA ── */}
+            {section === "photos" && (
+              <div className="card">
+                <div className="card-title">🔬 Zdjęcia próbek</div>
+                {/* Przypisz zdjęcie */}
+                <div className="img-assign-bar" style={{marginBottom:20}}>
+                  <select className="row-selector" value={assignRow}
+                    onChange={e => setAssignRow(e.target.value)}>
+                    <option value="">Przypisz do próbki…</option>
+                    {rowOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  <label className="mini-drop">
+                    <input type="file" accept="image/*" multiple
+                      onChange={e => loadImages([...e.target.files])} />
+                    ➕ Dodaj zdjęcie
+                  </label>
+                  {!assignRow && <span style={{fontSize:"0.8rem",color:"var(--muted)"}}>Wybierz próbkę, żeby przypisać zdjęcie do wiersza.</span>}
+                </div>
+                {imagesForDs.length === 0
+                  ? <div className="empty" style={{padding:"36px"}}><div className="empty-icon">📷</div><p>Brak zdjęć dla tego pliku danych.</p></div>
+                  : (
+                    <div className="gallery-grid">
+                      {imagesForDs.map((img, i) => {
+                        const rowIdx = parseInt(img.rowId.split(":")[1]);
+                        return (
+                          <div className="gallery-card" key={i}>
+                            <img className="gallery-img" src={img.url} alt={img.fileName}
+                              onClick={() => setLightbox({ url: img.url, label: rowLabel(rowIdx) })} />
+                            <div className="gallery-info">
+                              <button className="gallery-del"
+                                onClick={() => setImages(prev => prev.filter(x => x !== img))}>×</button>
+                              <div className="gallery-label">Próbka</div>
+                              <div className="gallery-sample">{rowLabel(rowIdx)}</div>
+                              <div className="gallery-label" style={{marginTop:2}}>{img.fileName}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </div>
+            )}
+
+            {/* ── PROTOKOŁY ── */}
+            {section === "docs" && (
+              <div className="card">
+                <div className="card-title">📄 Protokoły i dokumenty</div>
+                <div style={{marginBottom:16,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+                  <label className="mini-drop">
+                    <input ref={docxFileRef} type="file" accept=".docx" multiple
+                      onChange={e => loadDocx([...e.target.files])} />
+                    ➕ Wgraj .docx
+                  </label>
+                  {docxLoading && <span style={{color:"var(--muted)",fontSize:"0.85rem",fontStyle:"italic"}}>Wczytuję…</span>}
+                </div>
+                {docxFiles.length > 0 && (
+                  <div className="docx-list">
+                    {docxFiles.map(d => (
+                      <div key={d.name} className={`docx-chip ${activeDocx===d.name?"active":""}`}
+                        onClick={() => setActiveDocx(d.name)}>
+                        📄 {d.name}
+                        <button onClick={e => {
+                          e.stopPropagation();
+                          setDocxFiles(prev => prev.filter(x => x.name !== d.name));
+                          if (activeDocx === d.name) setActiveDocx(docxFiles.find(x=>x.name!==d.name)?.name||null);
+                        }}>×</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {activeDocxContent
+                  ? <div className="docx-content" dangerouslySetInnerHTML={{ __html: activeDocxContent.html }} />
+                  : docxFiles.length === 0
+                    ? <div className="empty" style={{padding:"40px"}}>
+                        <div className="empty-icon">📝</div>
+                        <p>Wgraj plik .docx (protokół, metody, opis eksperymentu).</p>
+                      </div>
+                    : null
+                }
+              </div>
+            )}
+
+            {/* ── NOTATKI ── */}
+            {section === "notes" && (
+              <div className="card">
+                <div className="card-title">📝 Notatki i wnioski</div>
+                <p style={{color:"var(--muted)",fontSize:"0.88rem",marginBottom:12}}>
+                  Opisuj interpretację wyników, hipotezy, wnioski. Notatki są lokalne (ta sesja).
+                </p>
+                <textarea className="notes-area" value={notes} onChange={e => setNotes(e.target.value)}
+                  placeholder="np. Rośliny traktowane ABA wykazały istotne skrócenie korzenia głównego (średnio o 32%) w porównaniu do kontroli…"/>
+                <div style={{display:"flex",justifyContent:"flex-end",marginTop:10}}>
+                  <button className="btn primary" onClick={() => {
+                    const blob = new Blob([notes], {type:"text/plain"});
+                    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+                    a.download = "notatki.txt"; a.click();
+                  }}>⬇ Pobierz notatki (.txt)</button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Lightbox */}
+        {lightbox && (
+          <div className="lightbox" onClick={() => setLightbox(null)}>
+            <button className="lightbox-close">×</button>
+            <img src={lightbox.url} alt={lightbox.label} onClick={e => e.stopPropagation()} />
+            {lightbox.label && <div className="lightbox-caption">{lightbox.label}</div>}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
